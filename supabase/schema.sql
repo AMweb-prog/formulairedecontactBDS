@@ -18,6 +18,36 @@ create table if not exists public.members (
 create unique index if not exists members_email_lower_unique on public.members (lower(email));
 create index if not exists members_created_at_idx on public.members (created_at desc);
 
+create table if not exists public.football_slots (
+  id uuid primary key default gen_random_uuid(), date date not null, starts_at time not null, ends_at time not null,
+  status text not null default 'available' check(status in ('available','pending','booked','closed')),
+  created_at timestamptz not null default now(), unique(date,starts_at,ends_at), check(ends_at>starts_at)
+);
+create table if not exists public.football_bookings (
+  id uuid primary key default gen_random_uuid(), slot_id uuid not null references public.football_slots(id),
+  institution text not null check(char_length(institution) between 1 and 140),
+  responsible text not null check(char_length(responsible) between 1 and 120),
+  phone text not null check(char_length(phone) between 1 and 30), email text,
+  status text not null default 'pending' check(status in ('pending','approved','cancelled')),
+  created_at timestamptz not null default now()
+);
+alter table public.football_slots enable row level security;
+alter table public.football_bookings enable row level security;
+revoke all on public.football_slots,public.football_bookings from anon,authenticated;
+grant all on public.football_slots,public.football_bookings to service_role;
+create or replace function public.reserve_football_slot(p_slot_id uuid,p_institution text,p_responsible text,p_phone text,p_email text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare claimed uuid;
+begin
+  update public.football_slots set status='pending' where id=p_slot_id and status='available' returning id into claimed;
+  if claimed is null then return false; end if;
+  insert into public.football_bookings(slot_id,institution,responsible,phone,email) values(claimed,p_institution,p_responsible,p_phone,nullif(p_email,''));
+  return true;
+end;
+$$;
+revoke all on function public.reserve_football_slot(uuid,text,text,text,text) from public,anon,authenticated;
+grant execute on function public.reserve_football_slot(uuid,text,text,text,text) to service_role;
+
 alter table public.members enable row level security;
 revoke all on table public.members from anon, authenticated;
 grant all on table public.members to service_role;
